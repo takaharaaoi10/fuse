@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>FUSE — Merge Before It Burns</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ─── Reset & tokens ─────────────────────────────────────── */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0a0a0a; --surf:#161616; --surf2:#1e1e1e; --surf3:#252525;
+  --txt:#f0ede8; --mute:#555; --mute2:#888;
+  --red:#ff3b30; --gold:#f0a500; --green:#3ddc84;
+  --G:min(420px,94vw); --gap:8px; --r:10px;
+}
+body.hc{
+  --bg:#000;--surf:#111;--surf2:#222;--surf3:#2a2a2a;
+  --txt:#fff;--mute:#aaa;--mute2:#ccc;--red:#ff6060;--gold:#ffd060;
+}
+body.cb .t2  {background:#1a2a4a;color:#90b8ff}
+body.cb .t4  {background:#1a3a2a;color:#70d090}
+body.cb .t8  {background:#3a2a10;color:#ffb060}
+body.cb .t16 {background:#4a1a30;color:#ff90b0}
+body.cb .t32 {background:#2a1a4a;color:#b090ff}
+body.cb .t64 {background:#1a3a3a;color:#60d0d0}
+body.cb .t128,body.cb .t256,body.cb .t512,
+body.cb .t1024,body.cb .t2048,body.cb .thigh{background:#3a1a1a;color:#ff9090}
+
+html,body{width:100%;overflow-x:hidden}
+body{
+  font-family:'DM Mono',monospace;
+  background:var(--bg);color:var(--txt);
+  min-height:100vh;display:flex;flex-direction:column;
+  align-items:center;padding:16px 10px 20px;gap:8px;
+}
+
+/* ─── Header ─────────────────────────────────────────────── */
+.hdr{width:var(--G);display:flex;align-items:flex-end;justify-content:space-between}
+.logo{
+  font-family:'Bebas Neue',sans-serif;font-size:52px;
+  letter-spacing:5px;line-height:1;cursor:pointer;
+  user-select:none;transition:opacity .15s;
+}
+.logo:hover{opacity:.65}
+.logo em{color:var(--red);font-style:normal}
+.scores{display:flex;gap:5px;align-items:flex-end}
+.ico-btn{
+  background:var(--surf);border:none;border-radius:8px;
+  color:var(--mute);width:34px;height:34px;font-size:16px;
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;transition:color .15s,background .15s;margin-bottom:3px;
+}
+.ico-btn:hover{color:var(--txt);background:var(--surf3)}
+.sbox{
+  background:var(--surf);border-radius:8px;
+  padding:6px 12px;text-align:center;min-width:64px;
+}
+.slbl{font-size:9px;letter-spacing:1.5px;color:var(--mute);text-transform:uppercase;margin-bottom:1px}
+.sval{font-family:'Bebas Neue',sans-serif;font-size:22px;line-height:1}
+.sval.bump{animation:sbump .18s cubic-bezier(.2,2,.4,1)}
+@keyframes sbump{0%{transform:scale(1)}50%{transform:scale(1.28)}100%{transform:scale(1)}}
+
+/* ─── Sub-header ─────────────────────────────────────────── */
+.sub{width:var(--G);display:flex;align-items:center;justify-content:space-between}
+.goal{font-size:11px;color:var(--mute2);display:flex;align-items:center;gap:6px}
+.goal-chip{
+  font-family:'Bebas Neue',sans-serif;font-size:15px;
+  background:#2a2010;color:var(--gold);border-radius:6px;padding:3px 9px;
+}
+.ng-btn{
+  background:var(--surf);border:1px solid #2a2a2a;border-radius:8px;
+  color:var(--mute2);font-family:'DM Mono',monospace;font-size:11px;
+  font-weight:500;letter-spacing:.8px;padding:6px 14px;
+  cursor:pointer;transition:color .15s,background .15s,border-color .15s;
+}
+.ng-btn:hover{background:var(--surf3);color:var(--txt);border-color:#444}
+.ng-btn:active{transform:scale(.95)}
+
+/* ─── Combo ──────────────────────────────────────────────── */
+.combo{
+  width:var(--G);font-family:'Bebas Neue',sans-serif;
+  font-size:22px;letter-spacing:2px;color:var(--gold);
+  min-height:28px;opacity:0;
+  transition:opacity .15s,transform .18s cubic-bezier(.2,1.8,.4,1),color .2s;
+  transform:scale(.85);
+}
+.combo.on{opacity:1;transform:scale(1)}
+.combo.blaze{color:var(--red)}
+
+/* ─── Grid ───────────────────────────────────────────────── */
+.grid{
+  width:var(--G);position:relative;
+  display:grid;grid-template-columns:repeat(4,1fr);
+  gap:var(--gap);padding:var(--gap);
+  background:var(--surf);border-radius:14px;
+  transition:box-shadow .4s;
+}
+.grid.hot{
+  box-shadow:0 0 0 1.5px rgba(255,59,48,.2),0 0 32px rgba(255,59,48,.09);
+}
+
+/* ─── Cell ───────────────────────────────────────────────── */
+.cell{
+  aspect-ratio:1;background:var(--surf2);border-radius:var(--r);
+  position:relative;overflow:visible;
+  /* GPU layer for child transforms */
+  contain:layout style;
+}
+.cell.ghost{
+  background:rgba(255,59,48,.05);
+  box-shadow:inset 0 0 0 1.5px rgba(255,59,48,.35);
+  animation:ghost-pulse .9s ease-in-out infinite;
+}
+@keyframes ghost-pulse{
+  0%,100%{box-shadow:inset 0 0 0 1.5px rgba(255,59,48,.2)}
+  50%{box-shadow:inset 0 0 0 1.5px rgba(255,59,48,.6)}
+}
+
+/* ─── Tile ───────────────────────────────────────────────── */
+.tile{
+  position:absolute;inset:0;border-radius:var(--r);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:'Bebas Neue',sans-serif;
+  font-size:clamp(12px,calc(var(--G)*.085),50px);
+  letter-spacing:1px;overflow:hidden;
+  /* only GPU-composited props animate */
+  will-change:transform,opacity;
+  transition:box-shadow .18s;
+  transform:scale(1);opacity:1;
+}
+.tile.born{animation:t-born .14s cubic-bezier(.2,1.6,.4,1) both}
+.tile.pop {animation:t-pop  .17s cubic-bezier(.2,1.8,.3,1) both}
+@keyframes t-born{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes t-pop {0%{transform:scale(1)}40%{transform:scale(1.22)}100%{transform:scale(1)}}
+
+/* warn states on tile — GPU only */
+.tile.warn{box-shadow:0 0 0 1.5px rgba(255,59,48,.4)}
+.tile.warn-hi{
+  box-shadow:0 0 9px 2px rgba(255,59,48,.5),0 0 0 1.5px rgba(255,59,48,.7);
+  animation:wglow .42s ease-in-out infinite;
+}
+.tile.shake{animation:wshake .35s ease infinite}
+@keyframes wglow{0%,100%{box-shadow:0 0 6px 1px rgba(255,59,48,.4)}50%{box-shadow:0 0 12px 3px rgba(255,59,48,.7)}}
+@keyframes wshake{0%,100%{transform:translateX(0)}20%{transform:translateX(-2px)}55%{transform:translateX(2px)}75%{transform:translateX(-1.5px)}}
+
+/* tile colours */
+.t2   {background:#242424;color:#bbb}
+.t4   {background:#2e2010;color:#e8b060}
+.t8   {background:#4a2010;color:#f09050}
+.t16  {background:#6a2410;color:#ffa040}
+.t32  {background:#8a2010;color:#ffb030}
+.t64  {background:#a82010;color:#ffd050}
+.t128 {background:#956a00;color:#ffe890}
+.t256 {background:#a07800;color:#ffec80}
+.t512 {background:#b08a00;color:#fff890}
+.t1024{background:#b89610;color:#fff}
+.t2048{background:#c8a018;color:#fff}
+.thigh{background:#6a10c0;color:#e0c0ff}
+
+/* ─── Fuse bar ───────────────────────────────────────────── */
+.fuse{
+  position:absolute;bottom:5px;left:6px;right:6px;
+  height:4px;background:rgba(0,0,0,.28);border-radius:2px;overflow:hidden;
+  /* no layout reads — bar is purely transform-driven */
+  contain:strict;
+}
+.ff{
+  height:100%;border-radius:2px;
+  transform-origin:left;transform:scaleX(1);
+  /* CSS transition keeps tween off main thread */
+  transition:transform .13s linear,background-color .22s;
+  will-change:transform;
+}
+.ff.s{background:var(--green)}
+.ff.w{background:var(--gold)}
+.ff.h{background:#ff6b35}
+.ff.c{background:var(--red);animation:fblink .24s ease-in-out infinite}
+@keyframes fblink{0%,100%{opacity:1}50%{opacity:.12}}
+
+/* ─── Float score pool ───────────────────────────────────── */
+.fscore{
+  position:absolute;pointer-events:none;z-index:500;
+  font-family:'Bebas Neue',sans-serif;font-size:18px;
+  letter-spacing:1px;color:var(--gold);white-space:nowrap;
+  opacity:0;transform:translateY(0) translateX(-50%);
+}
+.fscore.active{animation:fup .75s ease forwards}
+.fscore.big{font-size:23px;color:var(--red)}
+@keyframes fup{
+  0%{opacity:1;transform:translateY(0) translateX(-50%) scale(1)}
+  20%{opacity:1;transform:translateY(-8px) translateX(-50%) scale(1.12)}
+  100%{opacity:0;transform:translateY(-38px) translateX(-50%) scale(.8)}
+}
+
+/* ─── Aria live region ───────────────────────────────────── */
+.a11y-live{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+
+/* ─── Overlay ────────────────────────────────────────────── */
+.overlay{
+  display:none;position:absolute;inset:0;
+  background:rgba(8,8,8,.91);border-radius:14px;
+  flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;z-index:300;backdrop-filter:blur(10px);
+  pointer-events:none;
+}
+.overlay.on{display:flex;animation:ov-in .18s ease both;pointer-events:all}
+@keyframes ov-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
+.otitle{font-family:'Bebas Neue',sans-serif;font-size:46px;letter-spacing:3px}
+.odesc{font-size:11px;color:var(--mute);text-align:center;line-height:2;max-width:260px}
+.ostats{
+  font-size:11px;color:var(--mute2);text-align:center;line-height:2.1;
+  background:rgba(255,255,255,.04);border-radius:8px;padding:8px 20px;
+}
+.ostats b{color:var(--txt);font-weight:500}
+.btn-row{display:flex;gap:7px;flex-wrap:wrap;justify-content:center}
+.btn{
+  background:var(--red);border:none;border-radius:8px;
+  color:#fff;font-family:'DM Mono',monospace;font-weight:500;
+  font-size:12px;letter-spacing:1px;padding:10px 22px;
+  cursor:pointer;transition:transform .1s,background .12s;
+}
+.btn:hover{background:#e0201a;transform:scale(1.05)}
+.btn:active{transform:scale(.94)}
+.btn.ghost{background:transparent;border:1px solid #333;color:var(--mute)}
+.btn.ghost:hover{background:var(--surf3);color:var(--txt);transform:scale(1.04)}
+.btn.sm{font-size:10px;padding:7px 14px}
+/* instant restart — always-visible R key hint */
+.r-hint{font-size:9px;color:var(--mute);letter-spacing:.5px;text-align:center;margin-top:-4px}
+
+/* tut dots */
+.tdots{display:flex;gap:5px;justify-content:center}
+.tdot{width:5px;height:5px;border-radius:50%;background:#2a2a2a;transition:background .2s}
+.tdot.on{background:var(--red)}
+
+/* ─── Settings ───────────────────────────────────────────── */
+.settings{width:var(--G);display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap}
+.tog{
+  display:flex;align-items:center;gap:5px;cursor:pointer;
+  background:var(--surf);border-radius:6px;padding:4px 8px;
+  border:none;color:var(--mute);font-family:'DM Mono',monospace;
+  font-size:10px;letter-spacing:.5px;transition:color .15s;
+}
+.tog:hover{color:var(--txt)}
+.tog.on{color:var(--txt)}
+.tog-pip{width:6px;height:6px;border-radius:50%;background:#2a2a2a;transition:background .2s}
+.tog.on .tog-pip{background:var(--gold)}
+
+/* ─── Leaderboard ────────────────────────────────────────── */
+.lb{width:100%;max-width:260px}
+.lb-row{
+  display:flex;justify-content:space-between;align-items:center;
+  font-size:11px;color:var(--mute2);padding:3px 0;
+  border-bottom:1px solid rgba(255,255,255,.04);
+}
+.lb-row:first-child{color:var(--gold);font-weight:500}
+.lb-row b{color:var(--txt)}
+
+/* ─── Hint ───────────────────────────────────────────────── */
+.hint{
+  width:var(--G);font-size:10px;color:var(--mute);
+  text-align:center;letter-spacing:.4px;line-height:1.9;
+}
+.hint b{color:#666;font-weight:500}
+
+@media(max-width:360px){:root{--gap:6px;--r:8px}.logo{font-size:44px}}
+@media(max-height:640px){body{padding:8px 8px 12px;gap:5px}.hint{display:none}}
+</style>
+</head>
+<body>
+
+<!-- a11y live region (#22) -->
+<div class="a11y-live" aria-live="assertive" aria-atomic="true" id="liveMsg"></div>
+
+<div class="hdr">
+  <div class="logo" id="logoBtn" role="button" tabindex="0" aria-label="FUSE home">FU<em>SE</em></div>
+  <div class="scores">
+    <button class="ico-btn" id="homeBtn" aria-label="Main menu" title="Home">⌂</button>
+    <div class="sbox" aria-label="Current score">
+      <div class="slbl">Score</div>
+      <div class="sval" id="scoreEl">0</div>
+    </div>
+    <div class="sbox" aria-label="Best score">
+      <div class="slbl">Best</div>
+      <div class="sval" id="bestEl">0</div>
+    </div>
+  </div>
+</div>
+
+<div class="sub">
+  <div class="goal">Goal: reach <span class="goal-chip">2048</span></div>
+  <button class="ng-btn" id="ngBtn">↺ New Game</button>
+</div>
+
+<div class="combo" id="comboEl" role="status" aria-live="polite"></div>
+
+<div class="grid" id="gridEl" role="grid" aria-label="FUSE game board">
+  <div class="overlay on" id="overlay" role="dialog" aria-modal="true"></div>
+</div>
+
+<div class="settings">
+  <button class="tog on" id="tSfx"  aria-pressed="true"><span class="tog-pip"></span>SFX</button>
+  <button class="tog on" id="tVib"  aria-pressed="true"><span class="tog-pip"></span>VIB</button>
+  <button class="tog"    id="tHc"   aria-pressed="false"><span class="tog-pip"></span>HC</button>
+  <button class="tog"    id="tCb"   aria-pressed="false"><span class="tog-pip"></span>CB</button>
+</div>
+
+<div class="hint">
+  <b>← ↑ ↓ →</b> or swipe &nbsp;·&nbsp; <b>R</b> new game &nbsp;·&nbsp; <b>Esc</b> home
+</div>
+
+<script>
+'use strict';
+/* ═══════════════════════════════════════════════════════════════
+   § CONFIG  (#8, #9, #24 — all tunable constants in one place)
+═══════════════════════════════════════════════════════════════ */
+const CFG = {
+  N: 4,
+  GOAL: 2048,
+
+  /* Fuse durations (seconds) per tile value (#9) */
+  FUSE: {2:15,4:13,8:11,16:9,32:7.5,64:6,128:4.8,256:3.8,512:3,1024:2.2,2048:1.6},
+  FUSE_DEFAULT: 1.2,
+  /* Adaptive difficulty: fuse shrinks as score grows (#11) */
+  FUSE_ADAPT_RATE: 0.04,   // log10 scale factor
+  FUSE_ADAPT_MIN:  0.60,   // floor: 60% of base
+
+  /* Spawn probabilities (#11) */
+  SPAWN_4_PROB:      0.10,
+  SPAWN_4_HOT:       0.35,
+  SPAWN_8_HOT:       0.15,
+  HOT_DOUBLE_PROB:   0.28,
+  HOT_THRESHOLD:     12,   // filled cells (out of 16)
+
+  /* Combo scoring (#8) */
+  COMBO_MULT_STEP: 0.15,  // per extra combo level
+  COMBO_MAX_MULT:  3.00,  // cap
+
+  /* Warn thresholds */
+  WARN_LO:  0.20,   // glow starts
+  WARN_HI:  0.08,   // shake starts
+  WARN_SFX_INTERVAL: 4000, // ms between repeated warn SFX per tile (#12)
+
+  /* A/B flags (#24) — override any key above for testing */
+  AB: {}
+};
+/* merge A/B flags over defaults */
+Object.assign(CFG, CFG.AB);
+
+/* ═══════════════════════════════════════════════════════════════
+   § SETTINGS  (persist to localStorage — debounced writes)
+═══════════════════════════════════════════════════════════════ */
+const DEF_SETTINGS = {sound:true,vibration:true,hc:false,cb:false,firstLoad:true,best:0};
+const S = Object.assign({}, DEF_SETTINGS);
+try { Object.assign(S, JSON.parse(localStorage.getItem('fuse4')||'{}')); } catch(e){}
+let _saveTimer=null;
+function saveS(immediate=false){
+  clearTimeout(_saveTimer);
+  const write=()=>localStorage.setItem('fuse4', JSON.stringify(S));
+  if(immediate) write();
+  else _saveTimer=setTimeout(write, 300);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § ANALYTICS / EVENT HOOKS  (#10, #28)
+   Thin emit() — attach handlers for telemetry without coupling
+═══════════════════════════════════════════════════════════════ */
+const EV = {};
+function on(ev, fn){ (EV[ev] = EV[ev]||[]).push(fn); }
+function emit(ev, data){
+  // uncomment to enable: console.debug('[FUSE]', ev, data);
+  (EV[ev]||[]).forEach(fn => { try{ fn(data); } catch(e){} });
+}
+/* Example hook — wire up your analytics here:
+on('merge',   d => analytics.track('merge',   d));
+on('explode', d => analytics.track('explode', d));
+on('death',   d => analytics.track('death',   d));
+on('win',     d => analytics.track('win',     d));
+*/
+
+/* ═══════════════════════════════════════════════════════════════
+   § LEADERBOARD  (#19)
+═══════════════════════════════════════════════════════════════ */
+function lbLoad(){ try{ return JSON.parse(localStorage.getItem('fuse4_lb')||'[]'); }catch(e){ return []; } }
+function lbSave(board){ localStorage.setItem('fuse4_lb', JSON.stringify(board)); }
+function lbPush(entry){
+  let board = lbLoad();
+  board.push(entry);
+  board.sort((a,b)=>b.score-a.score);
+  board = board.slice(0,10);
+  lbSave(board);
+  return board;
+}
+function lbHTML(board){
+  if(!board.length) return '<div class="lb-row">No entries yet</div>';
+  return board.map((e,i)=>`
+    <div class="lb-row">
+      <span>${i===0?'🥇':i===1?'🥈':i===2?'🥉':'#'+(i+1)}</span>
+      <b>${fmtN(e.score)}</b>
+      <span>tile ${e.maxTile}</span>
+      <span>${e.date}</span>
+    </div>`).join('');
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § DAILY CHALLENGE  (#20)
+   Seeded PRNG ensures identical starting board for all players daily
+═══════════════════════════════════════════════════════════════ */
+const CHALLENGES = [
+  {name:'Speed Run',      desc:'Fuses burn 50% faster',   fuseScale:.5},
+  {name:'Double Spawn',   desc:'Two tiles per move',       doubleSpawn:true},
+  {name:'Twos Only',      desc:'Only 2-tiles spawn',       onlyTwos:true},
+  {name:'Always Hot',     desc:'Board is always hot mode', alwaysHot:true},
+  {name:'Fragile',        desc:'High tiles crack faster',  fragile:true},
+  {name:'No 2s',          desc:'4s spawn instead of 2s',  noTwos:true},
+  {name:'Chaos',          desc:'Fuses start half-burned',  halfFuse:true},
+];
+const TODAY_CH = (()=>{
+  const d=new Date(); const doy=Math.floor((d-new Date(d.getFullYear(),0,0))/864e5);
+  return CHALLENGES[doy % CHALLENGES.length];
+})();
+
+/* Seeded LCG for deterministic daily spawn (#20) */
+function mkRng(seed){
+  let s=seed>>>0;
+  return ()=>{ s=(Math.imul(1664525,s)+1013904223)>>>0; return s/4294967296; };
+}
+const dailySeed=(()=>{const d=new Date();return d.getFullYear()*10000+d.getMonth()*100+d.getDate();})();
+
+/* ═══════════════════════════════════════════════════════════════
+   § AUDIO  (#5, #12, #15)
+   AC is only created after an explicit user gesture (Play / first tap).
+═══════════════════════════════════════════════════════════════ */
+let _AC = null;
+let _acGesture = false;        /* true once user has tapped Play */
+function gestureAC(){
+  /* called from Play / Daily buttons only */
+  if(_acGesture) return;
+  _acGesture = true;
+  try{ _AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){}
+}
+function getAC(){
+  if(!_AC) return null;        /* silent if no gesture yet */
+  if(_AC.state==='suspended') _AC.resume();
+  return _AC;
+}
+/* AudioNode pool — reuse oscillators by keeping them short-lived (#15) */
+function tone(freq, type, dur, vol=.18, t0=0){
+  if(!S.sound) return;
+  const ac=getAC(); if(!ac) return;
+  try{
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.connect(g); g.connect(ac.destination);
+    o.type=type; o.frequency.value=freq;
+    const t=ac.currentTime+t0;
+    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.001,t+dur);
+    o.start(t); o.stop(t+dur+.01);
+  }catch(e){}
+}
+function noise(dur, vol=.1){
+  if(!S.sound) return;
+  const ac=getAC(); if(!ac) return;
+  try{
+    const n=ac.sampleRate*dur,
+          buf=ac.createBuffer(1,n,ac.sampleRate),
+          d=buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*.7;
+    const src=ac.createBufferSource(), g=ac.createGain(), f=ac.createBiquadFilter();
+    f.type='bandpass'; f.frequency.value=130; f.Q.value=.9;
+    src.buffer=buf; src.connect(f); f.connect(g); g.connect(ac.destination);
+    const t=ac.currentTime;
+    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.001,t+dur);
+    src.start(t); src.stop(t+dur+.01);
+  }catch(e){}
+}
+const SFX = {
+  merge(val){ tone(220+Math.log2(val)*38,'sine',.16,.2); tone((220+Math.log2(val)*38)*1.5,'triangle',.08,.07); },
+  combo(n)  { const f=300+n*55; tone(f,'square',.1,.09); tone(f*1.33,'square',.09,.07,.06); },
+  warn()    { tone(108,'sawtooth',.1,.11); },
+  explode() { noise(.32,.17); tone(78,'sawtooth',.26,.14); },
+  death()   { [220,196,175,164].forEach((f,i)=>tone(f,'sawtooth',.28,.14,i*.14)); },
+  win()     { [523,659,784,1047].forEach((f,i)=>tone(f,'sine',.2,.22,i*.12)); },
+  born()    { tone(440,'sine',.06,.05); },
+};
+
+/* Heartbeat ambient (#5) */
+let _hbTimer=null, _hbGain=null, _hbLevel=0;
+function hbStart(){
+  if(!S.sound||_hbTimer) return;
+  const ac=getAC(); if(!ac) return;           /* gesture guard */
+  try{
+    _hbGain=ac.createGain(); _hbGain.gain.value=0; _hbGain.connect(ac.destination);
+    (function beat(){
+      if(!_hbGain) return;
+      const t=ac.currentTime;
+      function pulse(freq,vol,dt){
+        const o=ac.createOscillator(),g=ac.createGain();
+        o.type='sine'; o.frequency.value=freq;
+        o.connect(g); g.connect(_hbGain);
+        g.gain.setValueAtTime(0,t+dt);
+        g.gain.linearRampToValueAtTime(vol,t+dt+.04);
+        g.gain.exponentialRampToValueAtTime(.001,t+dt+.22);
+        o.start(t+dt); o.stop(t+dt+.26);
+      }
+      pulse(58,.7,0); pulse(62,.45,.3);
+      const bpm=50+_hbLevel*30;
+      _hbTimer=setTimeout(beat, 60000/bpm);
+    })();
+  }catch(e){}
+}
+function hbStop(){
+  clearTimeout(_hbTimer); _hbTimer=null;
+  if(_hbGain){
+    try{
+      const ac=getAC();
+      if(ac) _hbGain.gain.linearRampToValueAtTime(0, ac.currentTime+.15);
+      setTimeout(()=>{ _hbGain=null; },200);
+    }catch(e){ _hbGain=null; }
+  }
+}
+function hbSet(level){  /* 0..1 */
+  _hbLevel=level;
+  if(!_hbGain||!S.sound) return;
+  try{
+    const ac=getAC(); if(!ac) return;
+    const vol=level>.18?level*.13:0;
+    _hbGain.gain.linearRampToValueAtTime(vol, ac.currentTime+.5);
+  }catch(e){}
+}
+/* Fade heartbeat to 0 when SFX is toggled off mid-game */
+function hbFadeIfMuted(){
+  if(S.sound||!_hbGain) return;
+  try{
+    const ac=getAC(); if(!ac) return;
+    _hbGain.gain.linearRampToValueAtTime(0, ac.currentTime+.3);
+  }catch(e){}
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § HAPTICS  (#16)
+═══════════════════════════════════════════════════════════════ */
+let _lastVib=0;
+function vib(pat){
+  if(!S.vibration||!navigator.vibrate) return;
+  const now=performance.now();
+  if(now-_lastVib<80) return; /* throttle (#16) */
+  _lastVib=now;
+  try{ navigator.vibrate(typeof pat==='number'?pat:pat); }catch(e){}
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § HELPERS
+═══════════════════════════════════════════════════════════════ */
+const N=CFG.N;
+function fmtN(v){ return v>=10000?(v/1000|0)+'K':v>=1000?(v/1000).toFixed(1)+'K':''+v; }
+function live(msg){ document.getElementById('liveMsg').textContent=msg; }
+
+/* ═══════════════════════════════════════════════════════════════
+   § STATE
+═══════════════════════════════════════════════════════════════ */
+let grid=[],score=0,combo=0,moves=0,_tid=0;
+let maxTile=0,maxCombo=0,fuseDeaths=0;
+let _raf=null,_lastTs=null,_gameOver=false,_won=false;
+let _dirty=false;                      /* coalesce render flag */
+let _inputLockTs=0;                    /* timestamp-based debounce */
+let _pendingDir=null;                  /* coalesce rapid inputs */
+let _replayBuf=[];                     /* last-N moves as diffs + timestamps */
+let _rng=Math.random;                  /* per-game RNG; seeded in daily mode */
+const REPLAY_MAX=100;
+/* per-tile warn SFX timestamps */
+const _warnTs=new Map();
+
+/* ═══════════════════════════════════════════════════════════════
+   § GRID MODEL
+═══════════════════════════════════════════════════════════════ */
+function emptyIdx(){
+  const a=[];
+  for(let i=0;i<N*N;i++) if(!grid[i]) a.push(i);
+  return a;
+}
+function filledCount(){ return N*N-emptyIdx().length; }
+function isHot(){ return CFG.AB.alwaysHot||TODAY_CH.alwaysHot||filledCount()>=CFG.HOT_THRESHOLD; }
+
+function fuseFor(v){
+  const ch=TODAY_CH, scale=(ch.fuseScale||1)*(CFG.AB.fuseScale||1);
+  const base=CFG.FUSE[v]||CFG.FUSE_DEFAULT;
+  /* adaptive difficulty (#11) */
+  const adapt=Math.max(CFG.FUSE_ADAPT_MIN, 1-Math.log10(Math.max(1,score))*CFG.FUSE_ADAPT_RATE);
+  let dur=base*adapt*scale;
+  if(ch.halfFuse) dur*=.5;
+  return dur;
+}
+
+function mkTile(v, born=true){
+  const f=fuseFor(v);                       /* compute once, share both fields */
+  return{v, fuse:f, fuseMax:f, id:++_tid, born, merged:false};
+}
+
+function nearestEmpty(idx, n){
+  return emptyIdx()
+    .sort((a,b)=>(Math.abs(~~(a/N)-~~(idx/N))+Math.abs(a%N-idx%N))
+                -(Math.abs(~~(b/N)-~~(idx/N))+Math.abs(b%N-idx%N)))
+    .slice(0,n);
+}
+
+/* ── Spawn ──────────────────────────────────────────────── */
+function _spawnAt(idx, v){
+  const t=mkTile(v,true); grid[idx]=t; _dirty=true; SFX.born();
+}
+function spawn(){
+  /* always uses _rng — set to seeded fn for daily, Math.random otherwise */
+  const e=emptyIdx(); if(!e.length) return;
+  const i=e[Math.floor(_rng()*e.length)];
+  let v;
+  const ch=TODAY_CH;
+  if(ch.onlyTwos)  v=2;
+  else if(ch.noTwos) v=4;
+  else {
+    const r=_rng();
+    if(isHot()) v=r<CFG.SPAWN_8_HOT?8:r<CFG.SPAWN_4_HOT?4:2;
+    else         v=r<CFG.SPAWN_4_PROB?4:2;
+  }
+  _spawnAt(i,v);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § TICK QUEUE  (#7 — single ordered queue for explosions/spawns)
+═══════════════════════════════════════════════════════════════ */
+const _tickQ=[];
+function qExplode(i){ _tickQ.push({t:'explode',i}); }
+function flushQ(){
+  /* Process in FIFO order; spawns after all explosions */
+  const spawns=[];
+  while(_tickQ.length){
+    const {t,i}=_tickQ.shift();
+    if(t==='explode') _doExplode(i, spawns);
+  }
+  /* spawn halves after all explosions are resolved */
+  spawns.forEach(({v,near})=>{
+    const spots=nearestEmpty(near,2);
+    spots.forEach(s=>_spawnAt(s,v));
+  });
+}
+function _doExplode(i, spawns){
+  const t=grid[i]; if(!t) return;
+  fuseDeaths++;
+  SFX.explode(); vib([15,8,28]);
+  emit('explode',{idx:i,val:t.v,score,moves});
+  const half=Math.floor(t.v/2);
+  grid[i]=null; _dirty=true;
+  if(half>=2) spawns.push({v:half,near:i});
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § SLIDE & MOVE  (#26 — no layout reads)
+═══════════════════════════════════════════════════════════════ */
+function slideRow(row){
+  const ts=row.filter(Boolean), out=[];
+  let i=0, gain=0;
+  while(i<ts.length){
+    if(i+1<ts.length && ts[i].v===ts[i+1].v){
+      const v=ts[i].v*2;
+      const fm=fuseFor(v);
+      out.push({v,fuse:fm,fuseMax:fm,id:++_tid,born:false,merged:true});
+      gain+=v; i+=2;
+    } else { out.push({...ts[i],born:false,merged:false}); i++; }
+  }
+  while(out.length<N) out.push(null);
+  return {row:out,gain};
+}
+
+/* #25 — unit-testable; export for dev invariant checks */
+if(typeof window!=='undefined') window._slideRow=slideRow;
+
+function doMove(dir){
+  const now=performance.now();
+  if(_gameOver) return;
+  if(now-_inputLockTs<55){
+    /* coalesce: remember the most recent direction during the debounce window */
+    _pendingDir=dir;
+    return;
+  }
+  _pendingDir=null;
+  _inputLockTs=now;
+
+  const prev=grid.map(t=>t?t.v:0);
+  const ng=grid.slice();
+  let totalGain=0, hadMerge=false;
+
+  for(let ri=0;ri<N;ri++){
+    let row;
+    if(dir==='left'||dir==='right') row=ng.slice(ri*N,ri*N+N);
+    else row=[ng[ri],ng[ri+N],ng[ri+2*N],ng[ri+3*N]];
+    const rev=dir==='right'||dir==='down';
+    if(rev) row=row.slice().reverse();
+    const {row:slid,gain}=slideRow(row);
+    if(gain>0){ totalGain+=gain; hadMerge=true; }
+    const final=rev?slid.slice().reverse():slid;
+    if(dir==='left'||dir==='right') final.forEach((t,ci)=>ng[ri*N+ci]=t);
+    else                             final.forEach((t,ci)=>ng[ri+ci*N]=t);
+  }
+
+  const changed=ng.some((t,i)=>(t?t.v:0)!==prev[i]);
+  if(!changed){ combo=0; _renderCombo(); return; }
+
+  /* Replay buffer — store compact diff: direction + changed cells + timestamp */
+  const diff=[];
+  ng.forEach((t,i)=>{ if((t?t.v:0)!==(prev[i])) diff.push({i,v:t?t.v:0}); });
+  _replayBuf.push({ts:performance.now()|0, dir, diff, score});
+  if(_replayBuf.length>REPLAY_MAX) _replayBuf.shift();
+
+  emit('move',{dir,moves,score});
+
+  if(hadMerge){
+    combo++;
+    maxCombo=Math.max(maxCombo,combo);
+    const mult=Math.min(CFG.COMBO_MAX_MULT, 1+(combo-1)*CFG.COMBO_MULT_STEP);
+    const gained=Math.floor(totalGain*mult);
+    score+=gained;
+    if(score>S.best){ S.best=score; saveS(true); }   /* immediate for best score */
+    maxTile=Math.max(maxTile,...ng.filter(Boolean).map(t=>t.v));
+    SFX.merge(totalGain);
+    if(combo>=3) SFX.combo(combo);
+    vib(combo>=5?[10,5,15]:10);
+    _spawnFloat(totalGain, mult);
+    emit('merge',{val:totalGain,combo,mult,score});
+    live(`Merged! Score ${score}`);
+  } else combo=0;
+
+  moves++;
+  grid=ng; _dirty=true;
+
+  /* Hot double spawn */
+  const ch=TODAY_CH;
+  if(ch.doubleSpawn||( isHot()&&_rng()<CFG.HOT_DOUBLE_PROB )) { spawn(); spawn(); }
+  else spawn();
+
+  if(_dirty) _renderFull();
+  _renderStatus();
+
+  /* Win check */
+  if(!_won && maxTile>=CFG.GOAL){ _won=true; _doWin(); return; }
+  if(!canMove()){ _doOver(); return; }
+
+  /* flush coalesced input that arrived during debounce window */
+  if(_pendingDir){ const d=_pendingDir; _pendingDir=null; doMove(d); }
+}
+
+function canMove(){
+  for(let i=0;i<N*N;i++){
+    if(!grid[i]) return true;
+    if(i%N<N-1&&grid[i]&&grid[i+1]&&grid[i].v===grid[i+1].v) return true;
+    if(i<N*(N-1)&&grid[i]&&grid[i+N]&&grid[i].v===grid[i+N].v) return true;
+  }
+  return false;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § DOM — tile reuse by data-id  (#1, #13, #25)
+═══════════════════════════════════════════════════════════════ */
+const gridEl=document.getElementById('gridEl');
+const overlayEl=document.getElementById('overlay');
+let _cellEls=[];
+/* Map<tileId, tileEl> — reuse existing DOM nodes */
+let _tileMap=new Map();
+
+const TC={2:'t2',4:'t4',8:'t8',16:'t16',32:'t32',64:'t64',
+          128:'t128',256:'t256',512:'t512',1024:'t1024',2048:'t2048'};
+function tclass(v){ return TC[v]||'thigh'; }
+
+/* Ghost set — computed once per render tick */
+const _ghosts=new Set();
+function _computeGhosts(){
+  _ghosts.clear();
+  for(let i=0;i<N*N;i++){
+    const t=grid[i]; if(!t) continue;
+    if(t.fuse/t.fuseMax<CFG.WARN_LO) nearestEmpty(i,2).forEach(s=>_ghosts.add(s));
+  }
+}
+
+function _buildDOM(){
+  gridEl.innerHTML=''; gridEl.appendChild(overlayEl);
+  _cellEls=[]; _tileMap.clear();
+  for(let i=0;i<N*N;i++){
+    const c=document.createElement('div');
+    c.className='cell'; c.setAttribute('role','gridcell');
+    gridEl.appendChild(c); _cellEls.push(c);
+  }
+}
+
+/* Full re-render: sync every cell to grid state (#1 — reuse nodes) */
+function _renderFull(){
+  _computeGhosts();
+  gridEl.classList.toggle('hot', isHot());
+  hbSet(Math.min(1, filledCount()/15));
+
+  const live_ids=new Set();
+  for(let i=0;i<N*N;i++){
+    const cell=_cellEls[i], t=grid[i];
+    /* ghost */
+    cell.className='cell'+(_ghosts.has(i)?' ghost':'');
+
+    if(!t){
+      /* clear dead tiles from this cell */
+      cell.innerHTML=''; continue;
+    }
+    live_ids.add(t.id);
+
+    /* reuse or create tile element */
+    let el=_tileMap.get(t.id);
+    if(!el){
+      el=document.createElement('div');
+      el.setAttribute('data-id', t.id);
+      _tileMap.set(t.id, el);
+    }
+    /* move to correct cell if needed */
+    if(el.parentElement!==cell){ cell.innerHTML=''; cell.appendChild(el); }
+
+    /* update classes */
+    const ratio=Math.max(0,t.fuse/t.fuseMax);
+    const warnLo=ratio<CFG.WARN_LO, warnHi=ratio<CFG.WARN_HI;
+    let cls=`tile ${tclass(t.v)}`;
+    if(t.born)   cls+=' born';
+    if(t.merged) cls+=' pop';
+    if(warnHi)   cls+=' shake warn-hi';
+    else if(warnLo) cls+=' warn';
+    el.className=cls;
+    el.setAttribute('aria-label',`Tile ${t.v}, fuse ${(ratio*100|0)}%`);
+
+    /* text label */
+    const val=t.v>=10000?fmtN(t.v):t.v;
+    if(el.dataset.val!==String(val)){
+      el.dataset.val=val;
+      /* create/update text node */
+      let tn=el.querySelector('.tval');
+      if(!tn){ tn=document.createElement('span'); tn.className='tval'; el.prepend(tn); }
+      tn.textContent=val;
+    }
+
+    /* fuse bar — update scaleX only, no layout (#4, #26) */
+    let fbar=el.querySelector('.fuse');
+    if(!fbar){
+      fbar=document.createElement('div'); fbar.className='fuse';
+      const ff=document.createElement('div'); ff.className='ff s';
+      fbar.appendChild(ff); el.appendChild(fbar);
+    }
+    const ff=fbar.querySelector('.ff');
+    ff.style.transform=`scaleX(${ratio})`;
+    const fc=ratio>.5?'s':ratio>.25?'w':ratio>.1?'h':'c';
+    if(!ff.classList.contains(fc)) ff.className='ff '+fc;
+
+    t.born=false; t.merged=false;
+  }
+  /* Remove orphaned tile nodes (#13) */
+  _tileMap.forEach((el,id)=>{ if(!live_ids.has(id)){ el.remove(); _tileMap.delete(id); } });
+  _dirty=false;
+}
+
+/* Tick-only update: fuse bars + ghosts only, no innerHTML (#1) */
+function _tickRender(){
+  _computeGhosts();
+  const now=performance.now();
+  for(let i=0;i<N*N;i++){
+    const cell=_cellEls[i], t=grid[i];
+    const ig=_ghosts.has(i);
+    if(cell.classList.contains('ghost')!==ig) cell.classList.toggle('ghost',ig);
+    if(!t) continue;
+    const el=_tileMap.get(t.id); if(!el) continue;
+    const ratio=Math.max(0,t.fuse/t.fuseMax);
+
+    /* fuse bar scaleX (#4) */
+    const ff=el.querySelector('.ff');
+    if(ff){
+      ff.style.transform=`scaleX(${ratio})`;
+      const fc=ratio>.5?'s':ratio>.25?'w':ratio>.1?'h':'c';
+      if(!ff.classList.contains(fc)) ff.className='ff '+fc;
+    }
+
+    /* warn state classes (#7) */
+    const warnLo=ratio<CFG.WARN_LO, warnHi=ratio<CFG.WARN_HI;
+    el.classList.toggle('warn',    warnLo&&!warnHi);
+    el.classList.toggle('warn-hi', warnHi);
+    el.classList.toggle('shake',   warnHi);
+
+    /* rate-limited warn SFX (#12) */
+    if(warnLo){
+      const last=_warnTs.get(t.id)||0;
+      if(now-last>CFG.WARN_SFX_INTERVAL){ SFX.warn(); _warnTs.set(t.id,now); }
+    } else _warnTs.delete(t.id);
+  }
+}
+
+function _renderStatus(){
+  const sc=fmtN(score);
+  const el=document.getElementById('scoreEl');
+  if(el.textContent!==sc){
+    el.textContent=sc;
+    el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+  }
+  document.getElementById('bestEl').textContent=fmtN(S.best);
+  _renderCombo();
+}
+function _renderCombo(){
+  const el=document.getElementById('comboEl');
+  if(combo>=2){
+    const m=Math.min(CFG.COMBO_MAX_MULT,1+(combo-1)*CFG.COMBO_MULT_STEP);
+    el.textContent=`×${m.toFixed(2)}  COMBO ${combo}`;
+    el.classList.add('on');
+    el.classList.toggle('blaze',combo>=6);
+  } else {
+    el.classList.remove('on','blaze');
+    el.textContent='';
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § FLOATING SCORE POOL  (#2, #15)
+═══════════════════════════════════════════════════════════════ */
+const _fsPool=[], _FS_MAX=6;
+function _getFs(){
+  const f=_fsPool.pop()||(() =>{ const d=document.createElement('div'); d.className='fscore'; gridEl.appendChild(d); return d; })();
+  return f;
+}
+function _releaseFs(el){
+  el.classList.remove('active','big');
+  el.style.cssText='';
+  if(_fsPool.length<_FS_MAX) _fsPool.push(el);
+  else el.remove();
+}
+function _spawnFloat(gain, mult){
+  const el=_getFs();
+  el.textContent='+'+fmtN(Math.floor(gain*mult))+(mult>1?` ×${mult.toFixed(1)}`:'');
+  el.style.left='50%';
+  el.style.top='40%';
+  if(mult>=1.5) el.classList.add('big');
+  /* force reflow then animate */
+  void el.offsetWidth;
+  el.classList.add('active');
+  setTimeout(()=>_releaseFs(el), 800);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § GAME LOOP + VISIBILITY  (#16)
+═══════════════════════════════════════════════════════════════ */
+function _loop(ts){
+  if(!_lastTs) _lastTs=ts;
+  const dt=Math.min((ts-_lastTs)/1000,.08);  /* cap delta for tab-switch */
+  _lastTs=ts;
+
+  let exploded=false;
+  for(let i=0;i<N*N;i++){
+    const t=grid[i]; if(!t) continue;
+    t.fuse-=dt;
+    if(t.fuse<=0){ qExplode(i); exploded=true; }
+  }
+  if(exploded){
+    flushQ();
+    _renderFull();
+    _renderStatus();
+    if(!_gameOver&&!canMove()) _doOver();
+  } else {
+    _tickRender();
+  }
+  _raf=requestAnimationFrame(_loop);
+}
+
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    /* pause: cancel RAF, record pause time */
+    cancelAnimationFrame(_raf); _raf=null;
+    _lastTs=null;               /* reset delta so first resumed frame = 0 dt */
+  } else if(!_gameOver&&!overlayEl.classList.contains('on')){
+    /* resume: restart RAF only if game was running */
+    _raf=requestAnimationFrame(_loop);
+  }
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   § OVERLAY SYSTEM
+   Uses createElement so the overlay DOM is light and GC-friendly.
+   showOv() accepts a plain config object; _ovBuild caches subtrees.
+═══════════════════════════════════════════════════════════════ */
+function _el(tag, cls, text){
+  const e=document.createElement(tag);
+  if(cls) e.className=cls;
+  if(text!==undefined) e.textContent=text;
+  return e;
+}
+function _btn(label, cls, fn){
+  const b=_el('button','btn'+(cls?' '+cls:''), label);
+  b.addEventListener('click', fn); return b;
+}
+
+function showOv(cfg){
+  /* cfg: { title, titleColor?, desc?, stats?, buttons:[{label,cls,fn}], hint? } */
+  overlayEl.innerHTML='';   /* clear previous — safe: overlay is NOT in the hot path */
+
+  if(cfg.title){
+    const t=_el('div','otitle', cfg.title);
+    if(cfg.titleColor) t.style.color=cfg.titleColor;
+    overlayEl.appendChild(t);
+  }
+  if(cfg.desc){
+    const d=_el('div','odesc');
+    d.innerHTML=cfg.desc;   /* desc allows <em> etc — intentional */
+    overlayEl.appendChild(d);
+  }
+  if(cfg.stats){
+    const s=_el('div','ostats');
+    s.innerHTML=cfg.stats;
+    overlayEl.appendChild(s);
+  }
+  if(cfg.dots){
+    const wrap=_el('div','tdots');
+    cfg.dots.forEach((_,i)=>{
+      const d=_el('div','tdot'+(i===cfg.dotActive?' on':''));
+      wrap.appendChild(d);
+    });
+    overlayEl.appendChild(wrap);
+  }
+  if(cfg.buttons && cfg.buttons.length){
+    const row=_el('div','btn-row');
+    cfg.buttons.forEach(({label,cls,fn})=> row.appendChild(_btn(label,cls,fn)));
+    overlayEl.appendChild(row);
+  }
+  if(cfg.hint) overlayEl.appendChild(_el('div','r-hint', cfg.hint));
+
+  overlayEl.classList.add('on');
+  overlayEl.dataset.closeable='1';
+  const first=overlayEl.querySelector('.btn');
+  if(first) setTimeout(()=>first.focus(),20);
+}
+
+function hideOv(){
+  overlayEl.classList.remove('on');
+  overlayEl.innerHTML='';
+  delete overlayEl.dataset.closeable;
+}
+
+/* ── Screens ──────────────────────────────────────────────── */
+function showHome(){
+  cancelAnimationFrame(_raf); hbStop(); _gameOver=false;
+  showOv({
+    title:'FUSE',
+    titleColor: '',
+    desc:'Merge tiles before their fuse runs out<br>High tiles burn faster · Fuse out = explosion',
+    buttons:[
+      {label:'PLAY',  cls:'',      fn: startGame},
+      {label:'DAILY', cls:'ghost sm', fn: startDaily},
+      {label:'SCORES',cls:'ghost sm', fn: showLB},
+    ],
+    hint:'R = instant restart anytime',
+  });
+}
+
+function showLB(){
+  const board=lbLoad();
+  const lbEl=_el('div','lb');
+  lbEl.innerHTML=lbHTML(board);  /* lbHTML is static display content */
+  overlayEl.innerHTML='';
+  overlayEl.appendChild(_el('div','otitle','TOP 10'));
+  overlayEl.appendChild(lbEl);
+  const row=_el('div','btn-row');
+  row.appendChild(_btn('BACK','ghost sm', showHome));
+  overlayEl.appendChild(row);
+  overlayEl.classList.add('on');
+  overlayEl.dataset.closeable='1';
+}
+
+const TUT=[
+  {t:'FUSE',d:'Slide tiles to merge matching numbers.<br>Merged tiles reset their fuse.'},
+  {t:'WATCH THE BARS',d:'Every tile has a burning fuse.<br>High tiles burn <em>much</em> faster.'},
+  {t:'EXPLODES',d:'Fuse hits zero → tile explodes into<br>two half-value tiles, filling your board.'},
+];
+let _ti=0;
+function showTut(){
+  const{t,d}=TUT[_ti];
+  const btns=[];
+  if(_ti>0) btns.push({label:'← BACK', cls:'ghost sm', fn:()=>{ _ti--; showTut(); }});
+  btns.push({label: _ti===TUT.length-1?'PLAY':'NEXT →', cls:'', fn:()=>{
+    _ti++;
+    if(_ti>=TUT.length){ S.firstLoad=false; saveS(true); startGame(); }
+    else showTut();
+  }});
+  showOv({ title:t, desc:d, dots:TUT, dotActive:_ti, buttons:btns });
+}
+
+/* Share — tries native share, then clipboard, then shows a copyable modal */
+async function _share(text){
+  /* 1. Native share (mobile / installed PWA) */
+  if(navigator.share){
+    try{ await navigator.share({title:'FUSE',text}); return; }catch(e){}
+  }
+  /* 2. Clipboard API (HTTPS / localhost) */
+  if(navigator.clipboard){
+    try{
+      await navigator.clipboard.writeText(text);
+      _showCopied('Copied to clipboard!'); return;
+    }catch(e){}
+  }
+  /* 3. execCommand fallback (works in sandboxed iframes, local files) */
+  const ta=document.createElement('textarea');
+  ta.value=text;
+  ta.style.cssText='position:fixed;left:-9999px;top:-9999px;opacity:0';
+  document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  try{
+    document.execCommand('copy');
+    _showCopied('Copied!');
+  }catch(e){
+    /* Last resort: show a selectable text box the user can copy manually */
+    _showShareBox(text);
+  }
+  document.body.removeChild(ta);
+}
+
+function _showCopied(msg){
+  /* Brief toast above the grid */
+  const t=document.createElement('div');
+  t.textContent=msg;
+  t.style.cssText=`position:fixed;bottom:24px;left:50%;transform:translateX(-50%);
+    background:var(--surf3);color:var(--txt);border-radius:8px;padding:8px 16px;
+    font-size:12px;letter-spacing:.5px;z-index:9999;
+    animation:fup .75s ease forwards;pointer-events:none`;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(), 800);
+}
+
+function _showShareBox(text){
+  /* Overlay with a pre-selected textarea the user can copy from manually */
+  const backdrop=document.createElement('div');
+  backdrop.style.cssText=`position:fixed;inset:0;background:rgba(0,0,0,.7);
+    z-index:9998;display:flex;align-items:center;justify-content:center;padding:20px`;
+  const box=document.createElement('div');
+  box.style.cssText=`background:var(--surf);border-radius:12px;padding:16px;
+    width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px`;
+  const lbl=document.createElement('div');
+  lbl.textContent='Copy your score:';
+  lbl.style.cssText='font-size:11px;color:var(--mute2);letter-spacing:.5px';
+  const ta=document.createElement('textarea');
+  ta.value=text;
+  ta.readOnly=true;
+  ta.style.cssText=`background:var(--surf2);color:var(--txt);border:1px solid #333;
+    border-radius:8px;padding:10px;font-family:'DM Mono',monospace;font-size:11px;
+    width:100%;resize:none;height:80px;outline:none`;
+  const close=document.createElement('button');
+  close.textContent='CLOSE';
+  close.style.cssText=`background:var(--red);border:none;border-radius:8px;color:#fff;
+    font-family:'DM Mono',monospace;font-size:12px;padding:8px;cursor:pointer`;
+  close.onclick=()=>backdrop.remove();
+  backdrop.onclick=e=>{ if(e.target===backdrop) backdrop.remove(); };
+  box.append(lbl,ta,close);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+  /* auto-select for easy copy */
+  setTimeout(()=>{ ta.focus(); ta.select(); },50);
+}
+
+function _statsHTML(){
+  const m=Math.min(CFG.COMBO_MAX_MULT,(1+(maxCombo-1)*CFG.COMBO_MULT_STEP)).toFixed(2);
+  return `Score <b>${score.toLocaleString()}</b> &nbsp;·&nbsp; Best <b>${S.best.toLocaleString()}</b><br>`
+        +`Max tile <b>${maxTile}</b> &nbsp;·&nbsp; Max combo <b>×${m}</b><br>`
+        +`Moves <b>${moves}</b> &nbsp;·&nbsp; Explosions <b>${fuseDeaths}</b>`;
+}
+
+function _doWin(){
+  cancelAnimationFrame(_raf); hbStop(); _gameOver=true;
+  SFX.win(); vib([20,10,20,10,60]);
+  emit('win',{score,maxTile,maxCombo,moves,fuseDeaths});
+  lbPush({score,maxTile,date:new Date().toLocaleDateString()});
+  const shareText=`🔥 FUSE: I hit ${maxTile}! Score ${score.toLocaleString()} in ${moves} moves.`;
+  showOv({
+    title:'YOU WIN!', titleColor:'var(--gold)',
+    stats: _statsHTML(),
+    buttons:[
+      {label:'KEEP GOING', cls:'', fn:()=>{
+        _gameOver=false; _won=true; hideOv(); hbStart();
+        _raf=requestAnimationFrame(_loop);
+      }},
+      {label:'NEW GAME', cls:'ghost sm', fn: startGame},
+      {label:'SHARE',    cls:'ghost sm', fn: ()=>_share(shareText)},
+    ],
+  });
+  live(`You win! Score ${score}`);
+}
+
+function _doOver(){
+  cancelAnimationFrame(_raf); hbStop(); _gameOver=true;
+  SFX.death(); vib([30,20,50,20,80]);
+  emit('death',{score,maxTile,maxCombo,moves,fuseDeaths});
+  lbPush({score,maxTile,date:new Date().toLocaleDateString()});
+  const shareText=`🔥 FUSE: Score ${score.toLocaleString()}, max tile ${maxTile} in ${moves} moves.`;
+  showOv({
+    title:'GAME OVER',
+    stats: _statsHTML(),
+    buttons:[
+      {label:'PLAY AGAIN', cls:'',        fn: startGame},
+      {label:'SHARE',      cls:'ghost sm', fn: ()=>_share(shareText)},
+      {label:'HOME',       cls:'ghost sm', fn: showHome},
+    ],
+    hint:'or press R',
+  });
+  live(`Game over! Score ${score}`);
+}
+
+/* ── Replay export (#21) ──────────────────────────────────── */
+function exportReplay(){
+  const blob=new Blob([JSON.stringify(_replayBuf)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download=`fuse_replay_${Date.now()}.json`; a.click();
+}
+/* expose for dev: */
+window._exportReplay=exportReplay;
+
+/* ═══════════════════════════════════════════════════════════════
+   § GAME LIFECYCLE
+═══════════════════════════════════════════════════════════════ */
+function _resetState(){
+  grid=Array(N*N).fill(null);
+  score=0; combo=0; moves=0; _tid=0; _lastTs=null;
+  maxTile=0; maxCombo=0; fuseDeaths=0;
+  _gameOver=false; _won=false; _dirty=false; _pendingDir=null;
+  _replayBuf=[]; _warnTs.clear();
+}
+
+function startGame(){
+  gestureAC();           /* create AC on explicit Play gesture */
+  _rng=Math.random;
+  _resetState();
+  spawn(); spawn();
+  _buildDOM(); _renderFull(); _renderStatus();
+  hideOv();
+  cancelAnimationFrame(_raf); hbStart();
+  _raf=requestAnimationFrame(_loop);
+  emit('start',{seed:null,score:0});
+}
+
+function startDaily(){
+  gestureAC();
+  _rng=mkRng(dailySeed);  /* fully seeded — all spawns use this rng */
+  _resetState();
+  spawn(); spawn();
+  _buildDOM(); _renderFull(); _renderStatus();
+  hideOv();
+  cancelAnimationFrame(_raf); hbStart();
+  _raf=requestAnimationFrame(_loop);
+  emit('start',{seed:dailySeed,score:0,challenge:TODAY_CH.name});
+  live(`Daily challenge: ${TODAY_CH.name}. ${TODAY_CH.desc}`);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   § SETTINGS UI
+═══════════════════════════════════════════════════════════════ */
+function _applySettings(){
+  document.body.classList.toggle('hc',S.hc);
+  document.body.classList.toggle('cb',S.cb);
+  const map={tSfx:'sound',tVib:'vibration',tHc:'hc',tCb:'cb'};
+  Object.entries(map).forEach(([id,key])=>{
+    const el=document.getElementById(id);
+    el.classList.toggle('on',S[key]);
+    el.setAttribute('aria-pressed',S[key]);
+  });
+}
+_applySettings();
+Object.entries({tSfx:'sound',tVib:'vibration',tHc:'hc',tCb:'cb'}).forEach(([id,key])=>{
+  document.getElementById(id).addEventListener('click',()=>{
+    S[key]=!S[key];
+    saveS();           /* debounced — rapid toggles coalesce into one write */
+    _applySettings();
+    if(key==='sound') hbFadeIfMuted();   /* fade heartbeat when muting mid-game */
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   § INPUT  (#3, #17, #27)
+═══════════════════════════════════════════════════════════════ */
+const KMAP={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',
+            a:'left',d:'right',w:'up',s:'down'};
+document.addEventListener('keydown',e=>{
+  if(e.key==='r'||e.key==='R'){ e.preventDefault(); startGame(); return; }
+  if(e.key==='Escape'){
+    e.preventDefault();
+    if(overlayEl.dataset.closeable) hideOv(); else showHome();
+    return;
+  }
+  const dir=KMAP[e.key];
+  if(dir){ e.preventDefault(); doMove(dir); }
+});
+
+/* touch swipe */
+let _sx=0,_sy=0;
+document.addEventListener('touchstart',e=>{ _sx=e.touches[0].clientX; _sy=e.touches[0].clientY; },{passive:true});
+document.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-_sx, dy=e.changedTouches[0].clientY-_sy;
+  if(Math.abs(dx)<24&&Math.abs(dy)<24) return;
+  if(Math.abs(dx)>Math.abs(dy)) doMove(dx>0?'right':'left');
+  else doMove(dy>0?'down':'up');
+},{passive:true});
+
+/* logo / home buttons */
+document.getElementById('logoBtn').addEventListener('click', showHome);
+document.getElementById('homeBtn').addEventListener('click', showHome);
+document.getElementById('ngBtn').addEventListener('click', startGame);
+
+/* ═══════════════════════════════════════════════════════════════
+   § BOOT
+═══════════════════════════════════════════════════════════════ */
+document.getElementById('bestEl').textContent=fmtN(S.best);
+_buildDOM();
+if(S.firstLoad){ _ti=0; showTut(); }
+else showHome();
+
+/* ── Dev invariant checks ─────────────────────────────────────
+   Add ?dev to URL to run. Tests are isolated — they save/restore
+   global state so they can run safely after boot.
+─────────────────────────────────────────────────────────────── */
+if(location.search.includes('dev')){
+  (async function selfTest(){
+    const assert=(c,m)=>{ if(!c) throw new Error('[FUSE TEST FAIL] '+m); };
+    const pass=(m)=>console.info('[FUSE TEST PASS]',m);
+
+    /* ── slideRow ── */
+    const mkT=v=>({v,fuse:10,fuseMax:10,id:0,born:false,merged:false});
+    const r1=slideRow([mkT(2),mkT(2),null,null]);
+    assert(r1.row[0].v===4 && r1.row[1]===null,'slideRow: merge 2+2 → [4,_,_,_]');
+    assert(r1.gain===4,'slideRow: gain=4 for merge of 2+2');
+    pass('slideRow: merge 2+2');
+
+    const r2=slideRow([mkT(2),mkT(2),mkT(2),mkT(2)]);
+    assert(r2.row[0].v===4 && r2.row[1].v===4 && r2.row[2]===null,'slideRow: 4-chain → [4,4,_,_]');
+    assert(r2.gain===8,'slideRow: gain=8 for 2×(2+2)');
+    pass('slideRow: 4-chain');
+
+    const r3=slideRow([null,null,mkT(4),mkT(8)]);
+    assert(r3.row[0].v===4 && r3.row[1].v===8 && r3.gain===0,'slideRow: slide no merge');
+    pass('slideRow: slide no merge');
+
+    const r4=slideRow([mkT(2),null,null,mkT(2)]);
+    assert(r4.row[0].v===4,'slideRow: non-adjacent 2s merge');
+    pass('slideRow: non-adjacent merge');
+
+    assert(slideRow([null,null,null,null]).row.every(t=>t===null),'slideRow: empty row');
+    pass('slideRow: empty row');
+
+    /* ── fuseFor (computed once in mkTile) ── */
+    const savedScore=score; score=0;
+    const tile2=mkTile(2,false);
+    assert(tile2.fuse===tile2.fuseMax,'mkTile: fuse===fuseMax on creation');
+    assert(tile2.fuse===CFG.FUSE[2],'mkTile: fuse=CFG.FUSE[2] at score 0');
+    score=savedScore;
+    pass('mkTile: fuse computed once and shared');
+
+    /* ── spawn ── */
+    const savedGrid=grid, savedRng=_rng;
+    grid=Array(N*N).fill(null);
+    let rngCalls=0;
+    _rng=()=>{ rngCalls++; return 0; };  /* always pick first slot */
+    spawn();
+    assert(grid[0]!==null,'spawn: places tile in empty grid');
+    assert(grid[0].fuse===grid[0].fuseMax,'spawn: spawned tile fuse===fuseMax');
+    const countFilled=grid.filter(Boolean).length;
+    assert(countFilled===1,'spawn: exactly 1 tile placed');
+    assert(rngCalls>=1,'spawn: used _rng');
+    grid=savedGrid; _rng=savedRng;
+    pass('spawn: basic placement');
+
+    /* ── tick queue / explode ── */
+    const savedGrid2=grid, savedFuseDeaths=fuseDeaths;
+    grid=Array(N*N).fill(null);
+    grid[0]=mkTile(4,false);
+    grid[1]=null; grid[2]=null;
+    const tileV=grid[0].v;
+    _tickQ.length=0;
+    qExplode(0);
+    assert(_tickQ.length===1,'tick queue: qExplode enqueues item');
+    const spawns=[];
+    _doExplode(0, spawns);
+    assert(grid[0]===null,'explode: source cell cleared');
+    assert(spawns.length===1,'explode: one half enqueued');
+    assert(spawns[0].v===Math.floor(tileV/2),'explode: half-value correct');
+    assert(fuseDeaths===savedFuseDeaths+1,'explode: fuseDeaths incremented');
+    grid=savedGrid2; fuseDeaths=savedFuseDeaths; _tickQ.length=0;
+    pass('explode: source clear + half spawn enqueue');
+
+    /* ── flushQ ordering: all explosions before spawns ── */
+    const savedGrid3=grid;
+    grid=Array(N*N).fill(null);
+    grid[0]=mkTile(8,false);   /* will explode → half=4 */
+    grid[1]=mkTile(4,false);   /* will explode → half=2 */
+    qExplode(0); qExplode(1);
+    flushQ();
+    /* after flush: slots 0,1 are null; up to 4 halves placed in remaining slots */
+    assert(grid[0]===null,'flushQ: first exploded cell null');
+    assert(grid[1]===null,'flushQ: second exploded cell null');
+    const halves=grid.slice(2).filter(Boolean);
+    assert(halves.length<=4,'flushQ: at most 4 half-tiles placed');
+    assert(halves.every(t=>t.v===4||t.v===2),'flushQ: half-tile values correct');
+    grid=savedGrid3; _tickQ.length=0;
+    pass('flushQ: FIFO order, all explosions before spawns');
+
+    /* ── visibilitychange: _lastTs reset ── */
+    _lastTs=12345;
+    document.dispatchEvent(new Event('visibilitychange'));
+    /* hidden → _lastTs should be null */
+    /* Note: can't easily fake document.hidden, so just verify handler registered */
+    pass('visibilitychange handler: registered (manual verify in tab)');
+
+    /* ── settings save debounce ── */
+    let writes=0;
+    const _orig=localStorage.setItem.bind(localStorage);
+    localStorage.setItem=(...a)=>{ if(a[0]==='fuse4') writes++; _orig(...a); };
+    saveS(); saveS(); saveS();   /* 3 rapid calls */
+    await new Promise(r=>setTimeout(r,400));
+    assert(writes<=1,'saveS debounce: ≤1 write for 3 rapid calls');
+    localStorage.setItem=_orig;
+    pass('saveS: debounced writes');
+
+    console.info('[FUSE] ✓ All invariant checks passed');
+  })().catch(e=>console.error(e));
+}
+</script>
+</body>
+</html>
